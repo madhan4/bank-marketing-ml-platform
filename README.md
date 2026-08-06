@@ -11,3 +11,6 @@ The real-time service will target p95 latency below 300 milliseconds, 99.5% mont
 Every prediction will include a prediction ID, customer ID, campaign ID, probability, predicted class, threshold, timestamp, and model version. Actual subscription outcomes will arrive later and will be connected to earlier predictions for production-performance monitoring and retraining.
 
 Retraining will be evaluated monthly and triggered by sufficient new labeled data, performance degradation, data drift, calibration decline, or important business changes. A candidate model must pass validation, quality, latency, reproducibility, and deployment-safety checks before replacing the current champion model.
+## Development Workflow
+
+This project uses feature branches and pull requests. Stable production-ready changes are merged into the `main` branch after review and testing.
