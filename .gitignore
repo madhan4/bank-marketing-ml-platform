@@ -65,3 +65,6 @@ data/monitoring/*
 build/
 dist/
 *.egg-info/
+
+# Generated ML experiment artifacts
+models/experiments/
