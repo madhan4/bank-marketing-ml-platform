@@ -1,62 +1,193 @@
 # src/bank_marketing/training/tracking.py
 
-# json lets us save experiment metadata in a human-readable format.
-import json
-
-# subprocess lets Python run a Git command so we can record
-# exactly which code version produced the experiment.
 import subprocess
 
-# datetime gives us the experiment timestamp.
-from datetime import datetime, timezone
+import matplotlib.pyplot as plt
+import mlflow
+import mlflow.sklearn
 
-# Path helps us build safe filesystem paths.
-from pathlib import Path
+from sklearn.metrics import ConfusionMatrixDisplay
 
-# joblib is commonly used to save fitted scikit-learn pipelines.
-# The saved artifact will contain both:
-#
-# preprocessing
-# +
-# trained classifier
-#
-# inside one object.
-import joblib
+from bank_marketing.config.settings import (
+    settings,
+)
+
+
+# ---------------------------------------------------------
+# MLflow configuration
+# ---------------------------------------------------------
+
+MLFLOW_TRACKING_URI = (
+    settings.mlflow_tracking_uri
+)
+
+EXPERIMENT_NAME = (
+    "bank-marketing-classification"
+)
+
+
+def configure_mlflow() -> None:
+    """
+    Configure the Python MLflow client.
+
+    This function tells our Python code
+    which MLflow Tracking Server to use
+    and which MLflow experiment to use.
+    """
+
+    mlflow.set_tracking_uri(
+        MLFLOW_TRACKING_URI
+    )
+
+    mlflow.set_experiment(
+        EXPERIMENT_NAME
+    )
 
 
 def get_git_commit() -> str:
     """
     Return the current Git commit hash.
 
-    This tells us exactly which version of the source code
-    was used for the experiment.
+    This lets us know exactly which code version
+    produced a particular MLflow run.
     """
 
     try:
-        # git rev-parse HEAD asks Git for the current commit hash.
-        #
-        # capture_output=True means Python captures the command output.
-        #
-        # text=True returns text instead of raw bytes.
-        #
-        # check=True raises an error if the Git command fails.
+
         result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            [
+                "git",
+                "rev-parse",
+                "HEAD",
+            ],
             capture_output=True,
             text=True,
             check=True,
         )
 
-        # strip() removes the newline character Git prints at the end.
         return result.stdout.strip()
 
     except subprocess.SubprocessError:
-        # If Git information cannot be read, we still allow the
-        # experiment to be saved, but mark the version as unknown.
+
         return "unknown"
 
 
-def save_experiment(
+def get_model_parameters(
+    pipeline,
+) -> dict:
+    """
+    Extract the parameters of the classifier
+    inside our sklearn Pipeline.
+
+    Pipeline structure:
+
+        preprocessor
+             ↓
+        classifier
+    """
+
+    classifier = pipeline.named_steps[
+        "classifier"
+    ]
+
+    parameters = classifier.get_params(
+        deep=False
+    )
+
+    return parameters
+
+
+def log_feature_configuration(
+    numerical_features: list[str],
+    categorical_features: list[str],
+) -> None:
+    """
+    Store the feature configuration
+    as an MLflow artifact.
+    """
+
+    feature_configuration = {
+
+        "numerical_features":
+            numerical_features,
+
+        "categorical_features":
+            categorical_features,
+
+        "excluded_features": [
+            "duration",
+        ],
+
+        "target":
+            "y",
+    }
+
+
+    # Creates:
+    #
+    # metadata/
+    # └── feature_configuration.json
+    #
+    # inside the current MLflow run.
+
+    mlflow.log_dict(
+        feature_configuration,
+        "metadata/feature_configuration.json",
+    )
+
+
+def log_confusion_matrix(
+    confusion_matrix,
+    model_name: str,
+) -> None:
+    """
+    Convert the confusion matrix into an image
+    and store it as an MLflow artifact.
+    """
+
+    display = ConfusionMatrixDisplay(
+        confusion_matrix=
+            confusion_matrix,
+
+        display_labels=[
+            "no",
+            "yes",
+        ],
+    )
+
+
+    fig, ax = plt.subplots()
+
+
+    display.plot(
+        ax=ax,
+        values_format="d",
+    )
+
+
+    ax.set_title(
+        f"{model_name} - "
+        "Validation Confusion Matrix"
+    )
+
+
+    # Creates:
+    #
+    # plots/
+    # └── confusion_matrix.png
+
+    mlflow.log_figure(
+        fig,
+        "plots/confusion_matrix.png",
+    )
+
+
+    plt.close(
+        fig
+    )
+
+
+def log_experiment(
     model_name: str,
     pipeline,
     metrics: dict,
@@ -64,125 +195,157 @@ def save_experiment(
     dataset_hash: str,
     numerical_features: list[str],
     categorical_features: list[str],
-    output_directory: Path,
-) -> Path:
+    training_duration_seconds: float,
+) -> None:
     """
-    Save experiment metadata and the fitted model pipeline.
+    Log one completed model experiment
+    into the CURRENT ACTIVE MLflow run.
+
+    Important:
+
+    This function DOES NOT train the model.
+
+    Training already happened with:
+
+        pipeline.fit(...)
+
+    Evaluation already happened with:
+
+        evaluate_model(...)
+
+    This function only records the results.
     """
 
-    # Create the output directory if it does not already exist.
-    #
-    # parents=True creates missing parent directories if necessary.
-    #
-    # exist_ok=True prevents an error if the directory already exists.
-    output_directory.mkdir(
-        parents=True,
-        exist_ok=True,
+
+    # ---------------------------------------------------------
+    # 1. TAGS / REPRODUCIBILITY INFORMATION
+    # ---------------------------------------------------------
+
+    mlflow.set_tag(
+        "model_name",
+        model_name,
     )
 
-    # Create a UTC timestamp for this experiment.
-    #
+
+    mlflow.set_tag(
+        "git_commit",
+        get_git_commit(),
+    )
+
+
+    mlflow.set_tag(
+        "dataset_sha256",
+        dataset_hash,
+    )
+
+
+    # ---------------------------------------------------------
+    # 2. MODEL PARAMETERS
+    # ---------------------------------------------------------
+
     # Example:
-    # 20260811T055500Z
     #
-    # We use UTC so experiment timestamps remain consistent
-    # regardless of where the training job runs.
-    timestamp = datetime.now(timezone.utc).strftime(
-        "%Y%m%dT%H%M%SZ"
+    # C = 1.0
+    # max_iter = 1000
+    # random_state = 42
+    # solver = lbfgs
+    #
+    # These describe HOW the model was configured.
+
+    mlflow.log_params(
+        model_parameters
     )
 
-    # Create a unique experiment name.
-    #
-    # Example:
-    # random_forest_20260811T055500Z
-    experiment_name = f"{model_name}_{timestamp}"
 
-    # Define where the trained pipeline will be saved.
-    model_path = (
-        output_directory
-        / f"{experiment_name}.joblib"
-    )
+    # ---------------------------------------------------------
+    # 3. MODEL METRICS
+    # ---------------------------------------------------------
 
-    # Define where experiment metadata will be saved.
-    metadata_path = (
-        output_directory
-        / f"{experiment_name}.json"
-    )
+    validation_metrics = {
 
-    # Save the COMPLETE fitted sklearn pipeline.
-    #
-    # This contains:
-    #
-    # fitted numerical preprocessing
-    # fitted categorical preprocessing
-    # fitted classifier
-    #
-    # Later we can load one artifact and call predict()
-    # without rebuilding preprocessing manually.
-    joblib.dump(
-        pipeline,
-        model_path,
-    )
+        "accuracy":
+            metrics[
+                "accuracy"
+            ],
 
-    # confusion_matrix is currently a NumPy array.
-    #
-    # JSON cannot directly save NumPy arrays,
-    # so we convert it into a regular Python list.
-    confusion_matrix = metrics[
-        "confusion_matrix"
-    ].tolist()
+        "precision":
+            metrics[
+                "precision"
+            ],
 
-    # Build the experiment record.
-    experiment_metadata = {
-        "experiment_name": experiment_name,
-        "model_name": model_name,
+        "recall":
+            metrics[
+                "recall"
+            ],
 
-        # Exact parameters used by the classifier.
-        "model_parameters": model_parameters,
+        "f1":
+            metrics[
+                "f1"
+            ],
 
-        # SHA-256 fingerprint from Stage 3.
-        # This tells us exactly which raw dataset version was used.
-        "dataset_hash": dataset_hash,
-
-        # Exact Git commit that produced this experiment.
-        "git_commit": get_git_commit(),
-
-        # Store the feature configuration so we know exactly
-        # which raw features were sent into preprocessing.
-        "feature_configuration": {
-            "numerical_features": numerical_features,
-            "categorical_features": categorical_features,
-        },
-
-        # Store validation metrics.
-        "metrics": {
-            "accuracy": metrics["accuracy"],
-            "precision": metrics["precision"],
-            "recall": metrics["recall"],
-            "f1": metrics["f1"],
-            "confusion_matrix": confusion_matrix,
-        },
-
-        # Store where the trained pipeline artifact lives.
-        "model_artifact": str(model_path),
-
-        # Record when the experiment was created.
-        "created_at_utc": timestamp,
+        "training_duration_seconds":
+            training_duration_seconds,
     }
 
-    # Write the experiment metadata as formatted JSON.
-    #
-    # indent=4 makes it easy for humans to read.
-    with metadata_path.open(
-        "w",
-        encoding="utf-8",
-    ) as file:
-        json.dump(
-            experiment_metadata,
-            file,
-            indent=4,
-        )
 
-    # Return the metadata path so the caller knows
-    # where the experiment record was stored.
-    return metadata_path
+    mlflow.log_metrics(
+        validation_metrics
+    )
+
+
+    # ---------------------------------------------------------
+    # 4. FEATURE CONFIGURATION
+    # ---------------------------------------------------------
+
+    log_feature_configuration(
+        numerical_features=
+            numerical_features,
+
+        categorical_features=
+            categorical_features,
+    )
+
+
+    # ---------------------------------------------------------
+    # 5. CONFUSION MATRIX ARTIFACT
+    # ---------------------------------------------------------
+
+    log_confusion_matrix(
+        confusion_matrix=
+            metrics[
+                "confusion_matrix"
+            ],
+
+        model_name=
+            model_name,
+    )
+
+
+    # ---------------------------------------------------------
+    # 6. COMPLETE TRAINED MODEL PIPELINE
+    # ---------------------------------------------------------
+
+    # We save the complete fitted sklearn Pipeline:
+    #
+    # fitted preprocessing
+    #        +
+    # trained classifier
+    #
+    # We explicitly use cloudpickle here.
+    #
+    # MLflow's default skops serializer was rejecting
+    # numpy.dtype inside our fitted sklearn pipeline.
+    #
+    # Because this model is created by our own trusted
+    # training code, we use cloudpickle for this project.
+
+    mlflow.sklearn.log_model(
+        sk_model=
+            pipeline,
+
+        name=
+            "model",
+
+        serialization_format=
+            "cloudpickle",
+    )

@@ -68,3 +68,7 @@ dist/
 
 # Generated ML experiment artifacts
 models/experiments/
+
+
+# Local MLflow tracking data
+mlflow/

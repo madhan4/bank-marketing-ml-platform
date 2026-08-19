@@ -1,0 +1,173 @@
+services:
+
+  # ==========================================================
+  # MLflow Tracking Server
+  # ==========================================================
+  mlflow:
+
+    # Official MLflow Docker image.
+    image: ghcr.io/mlflow/mlflow:v3.15.1
+
+    # Friendly container name.
+    container_name: bank-marketing-mlflow
+
+    # Start the MLflow Tracking Server.
+    command:
+      - mlflow
+      - server
+
+      # Store MLflow experiment/run metadata in SQLite.
+      - --backend-store-uri
+      - sqlite:////mlflow/mlflow.db
+
+      # Store MLflow model files, plots, and other artifacts.
+      - --artifacts-destination
+      - /mlflow/artifacts
+
+      # Listen on every network interface inside the container.
+      - --host
+      - 0.0.0.0
+
+      # MLflow server port inside the container.
+      - --port
+      - "5000"
+
+    ports:
+
+      # Your computer port : container port
+      - "5000:5000"
+
+    volumes:
+
+      # Persist MLflow database + artifacts on your computer.
+      - ./mlflow:/mlflow
+
+
+  # ==========================================================
+  # PostgreSQL
+  # Prediction-event database
+  # ==========================================================
+  postgres:
+
+    image: postgres:17
+
+    # Friendly container name.
+    container_name: bank-marketing-postgres
+
+    environment:
+
+      # Database automatically created when PostgreSQL starts.
+      POSTGRES_DB: bank_marketing
+
+      # PostgreSQL username.
+      POSTGRES_USER: bank_user
+
+      # PostgreSQL password.
+      POSTGRES_PASSWORD: bank_password
+
+    ports:
+
+      # Your computer port : container port
+      - "5432:5432"
+
+    volumes:
+
+      # Persist PostgreSQL data even if the container is removed.
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+
+      # Check whether PostgreSQL is ready to accept connections.
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U bank_user -d bank_marketing"
+        ]
+
+      # Run health check every 5 seconds.
+      interval: 5s
+
+      # Give each health check 5 seconds to finish.
+      timeout: 5s
+
+      # Mark unhealthy after 10 failed checks.
+      retries: 10
+
+
+  # ==========================================================
+  # FastAPI Prediction Service
+  # ==========================================================
+  api:
+
+    # Build the API image using the Dockerfile
+    # in the project root.
+    build:
+
+      context: .
+
+      dockerfile: Dockerfile
+
+    # Friendly container name.
+    container_name: bank-marketing-api
+
+    ports:
+
+      # Your computer port : container port
+      - "8000:8000"
+
+    environment:
+
+      # Application environment.
+      APP_ENV: development
+
+      # Logging verbosity.
+      LOG_LEVEL: INFO
+
+      # IMPORTANT:
+      #
+      # Inside Docker, localhost would mean
+      # "this API container".
+      #
+      # We therefore use the Compose service
+      # name "mlflow".
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+
+      # Registered MLflow model name.
+      MODEL_NAME: bank-marketing-conversion-model
+
+      # Which MLflow model alias should be loaded.
+      MODEL_ALIAS: champion
+
+      # Probability threshold used to convert
+      # probability into prediction 0/1.
+      PREDICTION_THRESHOLD: "0.30"
+
+      # IMPORTANT:
+      #
+      # Inside Docker we connect to PostgreSQL
+      # using the service name "postgres",
+      # not localhost.
+      DATABASE_URL: postgresql+psycopg://bank_user:bank_password@postgres:5432/bank_marketing
+
+      # AWS region centralized for future deployment.
+      AWS_REGION: us-west-2
+
+    depends_on:
+
+      # Wait until PostgreSQL reports healthy.
+      postgres:
+
+        condition: service_healthy
+
+      # Start API after the MLflow container starts.
+      mlflow:
+
+        condition: service_started
+
+
+# ============================================================
+# Docker named volumes
+# ============================================================
+volumes:
+
+  postgres_data:

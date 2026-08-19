@@ -1,0 +1,40 @@
+# Git
+.git
+.gitignore
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Local secrets
+.env
+
+# Notebook files
+notebooks/
+.ipynb_checkpoints/
+
+# Raw / intermediate data
+data/
+
+# Local model artifacts
+models/
+
+# Tests do not need to be inside the runtime image
+tests/
+
+# Local MLflow / database files
+mlflow.db
+*.db
+
+# IDE files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
